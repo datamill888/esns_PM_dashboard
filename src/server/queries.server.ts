@@ -1,19 +1,18 @@
 /**
- * Live Incorta reads (SQL Interface, PostgreSQL dialect).
+ * Live Incorta reads (SQL Interface, PostgreSQL dialect) from the business views
+ * in Catalog_Project_Controls (see ./catalog.ts for the view-to-table mapping).
  *
- * Source mapping from the original Incorta dashboard:
- *   Penta_Business.Project_Labor  → Penta_Projects.Job_Cost_Stacked_1A (its physical source;
- *                                   the business view is not queryable over SQL).
- *                                   ~567M rows: ALWAYS filter job_id first.
- *   Penta_Business.Job            → header fields; PM/Executive names come from
- *                                   Penta.JOB.PMGR_EMP_ID / PROJ_ENGINEER_EMP_ID → Penta.EMPLOYEE
- *                                   (the business-view formula columns return "#ERROR" over SQL).
- *   Invoicing                     → Penta.AR_BH_BASE, DR_ACCT_NUM IN (115010,115031,115040)
- *   PO & SC                       → PO_DTL/PO_MSTR + BI40_PO_PRC_HIST (ordered) + AP_PH_BASE (invoiced/paid);
- *                                   SC_DTL equivalents via BI40_SC_PRC_HIST.
+ * Mapping from the original Incorta dashboard:
+ *   Penta_Business.Project_Labor  → Penta_Job_Cost_Lines (its physical source,
+ *                                   Job_Cost_Stacked_1A; ~568M rows, ALWAYS filter job_id first)
+ *   Penta_Business.Job            → Penta_Job (+ CONTRACT_STATUS from Penta_Business.Job); PM and
+ *                                   Executive names from Penta_Employee
+ *   Invoicing                     → Penta_AR_Invoice_Lines, DR_ACCT_NUM IN (115010,115031,115040)
+ *   PO & SC                       → Penta_PO_Lines/Header + Penta_PO_Price_History (ordered)
+ *                                   + Penta_AP_Lines (invoiced/paid); SC via Penta_SC_Price_History
  *
- * Rules: schema/table quoted exactly, columns unquoted (except "Type", which must be
- * quoted in its exact case), every SUM cast ::float8,
+ * Rules: schema/view quoted exactly, columns unquoted (except "Type"/"Table", which
+ * must be quoted in their exact case), every SUM cast ::float8,
  * ids never cast to numbers, values always passed as $n params.
  */
 import { addDays, sundayOnOrBefore, toISO, type ISODate } from "@/lib/dates";
@@ -28,6 +27,7 @@ import type {
   WeeklySpendPoint,
 } from "@/lib/types";
 import { ACTUALS_ROLLUP } from "@/lib/costTypes";
+import { T } from "./catalog";
 import { sqlQuery as rawSqlQuery } from "./incorta";
 import { friendlySqlError } from "./sqlErrors";
 
@@ -50,7 +50,7 @@ async function sqlQuery<T>(req: Request, sql: string, params: unknown[] = []): P
   });
 }
 
-const STACK = `"Penta_Projects"."Job_Cost_Stacked_1A"`;
+const STACK = T.costLines;
 /** Guard against junk dates in Penta (years 0005 / 2160 / 2600 exist). */
 const MIN_DATE = "1990-01-01";
 
@@ -66,27 +66,27 @@ const d = (v: unknown): ISODate | null => {
 export async function listJobs(req: Request): Promise<JobOption[]> {
   const rows = await sqlQuery<{ job_id: string; name: string | null }>(
     req,
-    `SELECT job_id, name FROM "Penta"."JOB" WHERE job_stat_cd = $1 ORDER BY job_id LIMIT 10000`,
+    `SELECT job_id, name FROM ${T.job} WHERE job_stat_cd = $1 ORDER BY job_id LIMIT 10000`,
     ["A"],
   );
   return rows.map((r) => ({ jobId: String(r.job_id), name: r.name ?? "" }));
 }
 
 export async function canSeeJob(req: Request, jobId: string): Promise<boolean> {
-  const rows = await sqlQuery(req, `SELECT job_id FROM "Penta"."JOB" WHERE job_id = $1 LIMIT 1`, [jobId]);
+  const rows = await sqlQuery(req, `SELECT job_id FROM ${T.job} WHERE job_id = $1 LIMIT 1`, [jobId]);
   return rows.length > 0;
 }
 
 export async function jobHeader(req: Request, jobId: string, asOf: ISODate): Promise<JobHeader | null> {
   const [h] = await sqlQuery<Record<string, unknown>>(
     req,
-    `SELECT j.job_id, j.name, j.cus_po_ref, j.alpha_1, j.alpha_2, j.alpha_4, j.contract_status, j.d_job_date,
+    `SELECT j.job_id, j.name, j.cus_po_ref, j.alpha_1, j.alpha_2, j.alpha_4, bj.contract_status, j.d_job_date,
             pm.first_name AS pm_first, pm.last_name AS pm_last,
             pe.first_name AS pe_first, pe.last_name AS pe_last
-       FROM "Penta_Business"."Job" j
-       JOIN "Penta"."JOB" pj ON pj.job_id = j.job_id
-       LEFT JOIN "Penta"."EMPLOYEE" pm ON pm.emp_id = pj.pmgr_emp_id
-       LEFT JOIN "Penta"."EMPLOYEE" pe ON pe.emp_id = pj.proj_engineer_emp_id
+       FROM ${T.job} j
+       LEFT JOIN ${T.businessJob} bj ON bj.job_id = j.job_id
+       LEFT JOIN ${T.employee} pm ON pm.emp_id = j.pmgr_emp_id
+       LEFT JOIN ${T.employee} pe ON pe.emp_id = j.proj_engineer_emp_id
       WHERE j.job_id = $1
       LIMIT 1`,
     [jobId],
@@ -133,7 +133,7 @@ export async function weeklyPerformance(req: Request, jobId: string, asOf: ISODa
             SUM(CASE WHEN s.week_ending = $2::date THEN s.amt ELSE 0 END)::float8 AS cur,
             SUM(CASE WHEN s.week_ending = $3::date THEN s.amt ELSE 0 END)::float8 AS prev
        FROM ${STACK} s
-       LEFT JOIN "Penta"."COST_TYPE" ct ON ct.cost_type_cd = s.cost_type_cd
+       LEFT JOIN ${T.costType} ct ON ct.cost_type_cd = s.cost_type_cd
       WHERE s.job_id = $1 AND s."Type" = 'JC'
         AND s.week_ending IN ($2::date, $3::date)
         AND s.distr_date_date <= $4::date
@@ -156,7 +156,7 @@ export async function perfByCostType(req: Request, jobId: string, asOf: ISODate)
             SUM(CASE WHEN s."Type" = 'JC'  THEN s.amt ELSE 0 END)::float8 AS spend,
             SUM(CASE WHEN s."Type" = 'EST' THEN s.amt ELSE 0 END)::float8 AS budget
        FROM ${STACK} s
-       LEFT JOIN "Penta"."COST_TYPE" ct ON ct.cost_type_cd = s.cost_type_cd
+       LEFT JOIN ${T.costType} ct ON ct.cost_type_cd = s.cost_type_cd
       WHERE s.job_id = $1 AND s."Type" IN ('EST', 'JC')
         AND s.distr_date_date <= $2::date
       GROUP BY s.cost_type_cd
@@ -175,7 +175,7 @@ export async function perfByCostCode(req: Request, jobId: string, asOf: ISODate)
             SUM(CASE WHEN s."Type" = 'JC'  THEN s.amt ELSE 0 END)::float8 AS spend,
             SUM(CASE WHEN s."Type" = 'EST' THEN s.amt ELSE 0 END)::float8 AS budget
        FROM ${STACK} s
-       LEFT JOIN "Penta_Projects"."PM_Cost_Code" p
+       LEFT JOIN ${T.jobCostCode} p
               ON p.job_id = s.job_id AND p.cc = s.cc AND p.cost_type_cd = s.cost_type_cd
       WHERE s.job_id = $1 AND s."Type" IN ('EST', 'JC')
         AND s.distr_date_date <= $2::date
@@ -204,7 +204,7 @@ export async function weeklyTrend(req: Request, jobId: string, asOf: ISODate): P
   const budget = await sqlQuery<{ week_ending: unknown; budget: unknown }>(
     req,
     `SELECT weekending AS week_ending, MAX(budget)::float8 AS budget
-       FROM "Penta_Projects"."Job_Budget_Explode"
+       FROM ${T.budgetWeekly}
       WHERE jobid = $1 AND weekending <= $2::date AND weekending >= $3::date
       GROUP BY weekending`,
     [jobId, sundayOnOrBefore(asOf), MIN_DATE],
@@ -243,7 +243,7 @@ export async function invoices(req: Request, jobId: string, asOf: ISODate): Prom
     req,
     `SELECT cus_invoice_num, MAX(descr) AS descr, inv_date_date, MAX(paid_date_date) AS paid_date_date,
             SUM(amt)::float8 AS amt, SUM(outstanding_amt)::float8 AS outstanding, SUM(rcvd_amt)::float8 AS rcvd
-       FROM "Penta"."AR_BH_BASE"
+       FROM ${T.arLines}
       WHERE job_id = $1 AND dr_acct_num IN (115010, 115031, 115040)
         AND inv_date_date <= $2::date
       GROUP BY cus_invoice_num, inv_date_date
@@ -274,24 +274,24 @@ export async function commitments(req: Request, jobId: string, asOf: ISODate): P
     `WITH h AS (
        SELECT pph_ou_id, pph_po_num, pph_line_num,
               SUM(pph_contrib_amt)::float8 AS amt, SUM(CAST(pph_units AS double precision))::float8 AS units
-         FROM "Penta_Projects"."BI40_PO_PRC_HIST"
+         FROM ${T.poHistory}
         WHERE pph_po_num LIKE $3 AND pph_d_hist_date < ($2::date + 1)
         GROUP BY pph_ou_id, pph_po_num, pph_line_num),
      ap AS (
        SELECT po_ou_id, po_num, po_line_num,
               SUM(amt)::float8 AS amt, SUM(units)::float8 AS units, SUM(paid_amt)::float8 AS paid
-         FROM "Penta_Projects"."AP_PH_BASE"
+         FROM ${T.apLines}
         WHERE job_id = $1 AND po_num IS NOT NULL AND d_distr_date < ($2::date + 1)
         GROUP BY po_ou_id, po_num, po_line_num)
      SELECT d.po_num, m.descr AS po_descr, m.ven_id, v.name AS vendor, d.line_num, d.descr AS line_descr,
             d.po_stat_cd, d.cc, cc.descr AS cc_descr, d.cost_type_cd, ct.descr AS ct_descr,
             h.amt AS ord_amt, h.units AS ord_units, d.booked_units::float8 AS booked_units,
             ap.amt AS inv_amt, ap.units AS inv_units, ap.paid
-       FROM "Penta_Projects"."PO_DTL" d
-       JOIN "Penta_Projects"."PO_MSTR" m ON m.ou_id = d.ou_id AND m.po_num = d.po_num
-       LEFT JOIN "Penta"."VENDOR" v ON v.ven_id = m.ven_id
-       LEFT JOIN "Penta_Projects"."PM_Cost_Code" cc ON cc.job_id = d.job_id AND cc.cc = d.cc AND cc.cost_type_cd = d.cost_type_cd
-       LEFT JOIN "Penta"."COST_TYPE" ct ON ct.cost_type_cd = d.cost_type_cd
+       FROM ${T.poLines} d
+       JOIN ${T.poHeader} m ON m.ou_id = d.ou_id AND m.po_num = d.po_num
+       LEFT JOIN ${T.vendor} v ON v.ven_id = m.ven_id
+       LEFT JOIN ${T.jobCostCode} cc ON cc.job_id = d.job_id AND cc.cc = d.cc AND cc.cost_type_cd = d.cost_type_cd
+       LEFT JOIN ${T.costType} ct ON ct.cost_type_cd = d.cost_type_cd
        LEFT JOIN h ON h.pph_ou_id = d.ou_id AND h.pph_po_num = d.po_num AND h.pph_line_num = d.line_num
        LEFT JOIN ap ON ap.po_ou_id = d.ou_id AND ap.po_num = d.po_num AND ap.po_line_num = d.line_num
       WHERE d.job_id = $1
@@ -304,13 +304,13 @@ export async function commitments(req: Request, jobId: string, asOf: ISODate): P
     req,
     `WITH h AS (
        SELECT sph_sc_num, sph_line_num, SUM(sph_contrib_amt)::float8 AS amt, SUM(CAST(sph_units AS double precision))::float8 AS units
-         FROM "Penta_Projects"."BI40_SC_PRC_HIST"
+         FROM ${T.scHistory}
         WHERE sph_job_id = $1
         GROUP BY sph_sc_num, sph_line_num),
      ap AS (
        SELECT sc_num, sc_line_num, MAX(ven_id) AS ven_id, MAX(cc) AS cc, MAX(cost_type_cd) AS cost_type_cd,
               SUM(amt)::float8 AS amt, SUM(units)::float8 AS units, SUM(paid_amt)::float8 AS paid
-         FROM "Penta_Projects"."AP_PH_BASE"
+         FROM ${T.apLines}
         WHERE job_id = $1 AND sc_num IS NOT NULL AND d_distr_date < ($2::date + 1)
         GROUP BY sc_num, sc_line_num)
      SELECT h.sph_sc_num AS sc_num, h.sph_line_num AS line_num, ap.ven_id, v.name AS vendor,
@@ -318,8 +318,8 @@ export async function commitments(req: Request, jobId: string, asOf: ISODate): P
             h.amt AS ord_amt, h.units AS ord_units, ap.amt AS inv_amt, ap.units AS inv_units, ap.paid
        FROM h
        LEFT JOIN ap ON ap.sc_num = h.sph_sc_num AND ap.sc_line_num = h.sph_line_num
-       LEFT JOIN "Penta"."VENDOR" v ON v.ven_id = ap.ven_id
-       LEFT JOIN "Penta"."COST_TYPE" ct ON ct.cost_type_cd = ap.cost_type_cd
+       LEFT JOIN ${T.vendor} v ON v.ven_id = ap.ven_id
+       LEFT JOIN ${T.costType} ct ON ct.cost_type_cd = ap.cost_type_cd
       ORDER BY h.sph_sc_num, h.sph_line_num
       LIMIT 2000`,
     [jobId, asOf],

@@ -4,21 +4,22 @@
  *
  * Each request kind mirrors the filters of the query that produced the summary
  * number in queries.server.ts, so the drill total reconciles with it:
- *   cost   → Penta_Projects.Job_Cost_Stacked_1A   (budget EST / actual JC lines)
- *   ap     → Penta_Projects.AP_PH_BASE            (PO/SC received, invoiced, paid)
- *   commit → BI40_PO_PRC_HIST / BI40_SC_PRC_HIST  (PO/SC ordered amount, change orders)
- *   ar     → Penta.AR_BH_BASE                     (invoice distributions)
+ *   cost   → Catalog_Project_Controls.Penta_Job_Cost_Lines   (budget EST / actual JC lines)
+ *   ap     → Catalog_Project_Controls.Penta_AP_Lines         (PO/SC received, invoiced, paid)
+ *   commit → Penta_PO_Price_History / Penta_SC_Price_History (ordered amount, change orders)
+ *   ar     → Catalog_Project_Controls.Penta_AR_Invoice_Lines (invoice distributions)
  *
  * Detail rows are capped at ROW_LIMIT; totals and count come from a separate
  * aggregate over every matching row, so they are exact even when truncated.
  */
 import { toISO, type ISODate } from "@/lib/dates";
 import type { DrillColumnType, DrillRequest, DrillResult } from "@/lib/types";
+import { T } from "./catalog";
 import { sqlQuery as rawSqlQuery } from "./incorta";
 import { friendlySqlError } from "./sqlErrors";
 
 const ROW_LIMIT = 2000;
-const STACK = `"Penta_Projects"."Job_Cost_Stacked_1A"`;
+const STACK = T.costLines;
 
 async function q(req: Request, sql: string, params: unknown[]): Promise<Record<string, unknown>[]> {
   let rows;
@@ -123,8 +124,8 @@ async function costDrill(req: Request, jobId: string, asOf: ISODate, r: Extract<
             NULLIF(COALESCE(s.po_num, s.sc_num), '') AS po_sc, NULLIF(COALESCE(s.po_line_num, s.sc_line_num), 0) AS line,
             s.invoice_num, s.hrs, s.units, s.amt
        FROM ${STACK} s
-       LEFT JOIN "Penta"."EMPLOYEE" e ON e.emp_id = s.emp_id
-       LEFT JOIN "Penta"."VENDOR" v ON v.ven_id = s.ven_id
+       LEFT JOIN ${T.employee} e ON e.emp_id = s.emp_id
+       LEFT JOIN ${T.vendor} v ON v.ven_id = s.ven_id
       WHERE ${w.sql}
       ORDER BY s.distr_date_date DESC, s.doc_num
       LIMIT ${ROW_LIMIT}`,
@@ -173,7 +174,7 @@ async function apDrill(req: Request, jobId: string, asOf: ISODate, r: Extract<Dr
   const [agg] = await q(
     req,
     `SELECT COUNT(*)::float8 AS n, SUM(amt)::float8 AS amt, SUM(paid_amt)::float8 AS paid_amt, SUM(units)::float8 AS units
-       FROM "Penta_Projects"."AP_PH_BASE" WHERE ${w.sql}`,
+       FROM ${T.apLines} WHERE ${w.sql}`,
     w.params,
   );
   const rows = await q(
@@ -181,7 +182,7 @@ async function apDrill(req: Request, jobId: string, asOf: ISODate, r: Extract<Dr
     `SELECT d_distr_date AS distr_date, d_invoice_date AS invoice_date, ven_invoice_num, doc_num, descr, cc, cost_type_cd,
             ap_stat_cd, units::float8 AS units, up::float8 AS up, amt::float8 AS amt, paid_amt::float8 AS paid_amt,
             d_paid_date AS paid_date
-       FROM "Penta_Projects"."AP_PH_BASE"
+       FROM ${T.apLines}
       WHERE ${w.sql}
       ORDER BY d_distr_date DESC, doc_num
       LIMIT ${ROW_LIMIT}`,
@@ -219,7 +220,7 @@ async function commitDrill(req: Request, jobId: string, asOf: ISODate, r: Extrac
     w.add(`pph_po_num = ${w.p(r.num)}`);
     w.add(`pph_line_num = ${w.p(Number(r.line))}`);
     w.add(`pph_d_hist_date < (${w.p(asOf)}::date + 1)`);
-    from = `"Penta_Projects"."BI40_PO_PRC_HIST"`;
+    from = `${T.poHistory}`;
     select = `pph_d_hist_date AS hist_date, pph_seq_num AS seq_num, pph_descr AS descr, pph_po_co_name AS change_order,
               CAST(pph_units AS double precision) AS units, pph_up::float8 AS up, pph_contrib_amt::float8 AS amt`;
   } else {
@@ -227,8 +228,8 @@ async function commitDrill(req: Request, jobId: string, asOf: ISODate, r: Extrac
     w.add(`sph_job_id = ${w.p(jobId)}`);
     w.add(`sph_sc_num = ${w.p(r.num)}`);
     w.add(`sph_line_num = ${w.p(Number(r.line))}`);
-    from = `"Penta_Projects"."BI40_SC_PRC_HIST"`;
-    select = `sph_d_hist_date AS hist_date, sph_seq_num AS seq_num, sph_descr AS descr, sph_co_name AS change_order,
+    from = `${T.scHistory}`;
+    select = `sph_d_hist_date AS hist_date, sph_seq_num AS seq_num, sph_descr AS descr, COALESCE(NULLIF(sph_sc_co_name, ''), sph_co_name) AS change_order,
               CAST(sph_units AS double precision) AS units, sph_up::float8 AS up, sph_contrib_amt::float8 AS amt`;
   }
   const amtCol = r.doc === "PO" ? "pph_contrib_amt" : "sph_contrib_amt";
@@ -272,7 +273,7 @@ async function arDrill(req: Request, jobId: string, asOf: ISODate, r: Extract<Dr
   const [agg] = await q(
     req,
     `SELECT COUNT(*)::float8 AS n, SUM(amt)::float8 AS amt, SUM(rcvd_amt)::float8 AS rcvd_amt, SUM(outstanding_amt)::float8 AS outstanding
-       FROM "Penta"."AR_BH_BASE" WHERE ${w.sql}`,
+       FROM ${T.arLines} WHERE ${w.sql}`,
     w.params,
   );
   const rows = await q(
@@ -280,7 +281,7 @@ async function arDrill(req: Request, jobId: string, asOf: ISODate, r: Extract<Dr
     `SELECT cus_invoice_num AS invoice_num, inv_date_date AS inv_date, d_distr_date AS distr_date, doc_num, descr,
             prog_bill_num, ar_stat_cd, amt::float8 AS amt, rcvd_amt::float8 AS rcvd_amt,
             outstanding_amt::float8 AS outstanding, paid_date_date AS paid_date
-       FROM "Penta"."AR_BH_BASE"
+       FROM ${T.arLines}
       WHERE ${w.sql}
       ORDER BY inv_date_date DESC, doc_num
       LIMIT ${ROW_LIMIT}`,

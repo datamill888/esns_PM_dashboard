@@ -4,15 +4,19 @@ Incorta appkit app (TanStack Start stack) that replaces the Incorta dashboard
 **"Detailed ESNS PM Dashboard New"** (ESNS Testing Dashboards › ESNS Project
 Controls) and folds its embedded cost-input app (Tab 4) into the same app.
 
-One job selector and an **As of** date (defaults to the most recent Sunday, as
-`$Past_Sunday` did) drive four tabs:
+Branded for EnergySolutions Nuclear Services. One job selector and an
+**As of** date (defaults to the most recent Sunday, as `$Past_Sunday` did)
+drive four tabs:
 
 | Tab | Replaces | Data |
 | --- | --- | --- |
-| **PM Dashboard** | "Total Project Performance", "Weekly Performance", "Total Project Performance – Cost Codes" | Job header; this week vs last week by cost type; budget (EST) vs spend (JC), daily/weekly/monthly averages, remaining, by cost type and by cost code; weekly spend trend |
+| **PM Dashboard** | the original "PM Dashboard" tab, block for block | Headline KPIs, then the original layout: Job details beside the Total Project Performance chart (weekly spend, cumulative spend, budget line); Weekly Performance; Total Project Performance by cost type; Cost Codes; Invoicing; PO & SC by cost type, PO and line |
 | **PO & SC** | "PO & SC" tab | PO and subcontract lines: ordered, received/invoiced, remaining (qty and $), unit price, paid |
-| **Invoicing** | "Invoicing" insight | AR invoices (accounts 115010/115031/115040): amount, received, outstanding, days open |
+| **Invoicing** | "Invoicing" tab | AR invoices (accounts 115010/115031/115040): amount, received, outstanding, days open |
 | **Cost Performance Tracker** | Tab 4 iframe (`incorta-prod-esnscostinput.layout-app.com`) | Editable 13-week Baseline / Forecast / EV grid by cost type (BL, BS, BT1, BM, BC), KPI tiles (CPI = EV ÷ Forecast, PF = EV ÷ Baseline), and read-only Penta actuals for comparison |
+
+Brand assets (from the ESNS logo) are in `public/brand/`; colours and table
+styles are in `src/app.css`.
 
 ## Drill-through
 
@@ -24,11 +28,11 @@ whether it does.
 
 | Clicked value | Transactions shown |
 | --- | --- |
-| Budget / spend by cost type or cost code, KPI tiles, Weekly Performance cells | `Job_Cost_Stacked_1A` lines (EST or JC), with employee and vendor names |
-| A week on the Weekly Spend Trend chart, tracker "Actual" cells | JC lines for that week (tracker cells include rolled-up burden codes) |
-| PO & SC: Amt Ordered | Price history and change orders (`BI40_PO_PRC_HIST` / `BI40_SC_PRC_HIST`) |
-| PO & SC: Amt Rcvd/Invcd, Paid | AP distributions (`AP_PH_BASE`) for the line |
-| Invoicing: amounts and KPI tiles | AR distributions (`AR_BH_BASE`) for the invoice, or all invoices |
+| Budget / spend by cost type or cost code, KPI tiles, Weekly Performance cells | `Penta_Job_Cost_Lines` (EST or JC), with employee and vendor names |
+| A week on the Total Project Performance chart, tracker "Actual" cells | JC lines for that week (tracker cells include rolled-up burden codes) |
+| PO & SC: Amt Ordered | Price history and change orders (`Penta_PO_Price_History` / `Penta_SC_Price_History`) |
+| PO & SC: Amt Rcvd/Invcd, Paid | AP distributions (`Penta_AP_Lines`) for the line |
+| Invoicing: amounts and KPI tiles | AR distributions (`Penta_AR_Invoice_Lines`) for the invoice, or all invoices |
 
 The panel shows up to 2,000 lines. The count and totals cover every matching
 line. Lines with zero amount, hours and units are excluded, as in the
@@ -42,19 +46,25 @@ would remove this.
 
 ## Data sources (ES Prod)
 
-All Incorta reads go through the SQL Interface **as the signed-in user**, so
-Incorta row security applies. Incorta is read-only from the app.
+All Incorta reads go through the SQL Interface (Osaka) **as the signed-in
+user**, so Incorta row security applies, and they read **business views in
+`Catalog_Project_Controls`** (folder `Penta_Job_Cost`). Each view is a
+described, one-to-one view over a Penta physical table, with the physical
+column names kept. Incorta is read-only from the app.
 
-| Original field | Read from | Why |
+| Business view | Physical source | Used for |
 | --- | --- | --- |
-| `Penta_Business.Project_Labor.*` | `Penta_Projects.Job_Cost_Stacked_1A` | The business view isn't queryable over SQL; this is its physical source. `type` = `JC` (actual) / `EST` (budget). ~567M rows, so every query filters `job_id`. |
-| `Penta_Business.Job.Project_Manager` / `Project_Engineer` | `Penta.JOB.pmgr_emp_id` / `proj_engineer_emp_id` → `Penta.EMPLOYEE` | The formula columns return `#ERROR` over SQL |
-| Job header fields | `Penta_Business.Job` | |
-| Cost code / type descriptions | `Penta_Projects.PM_Cost_Code` (per job), `Penta.COST_TYPE` | |
-| Invoicing | `Penta.AR_BH_BASE` (`dr_acct_num IN (115010,115031,115040)`) | |
-| PO & SC | `PO_DTL`, `PO_MSTR`, `BI40_PO_PRC_HIST`, `BI40_SC_PRC_HIST`, `AP_PH_BASE`, `Penta.VENDOR` | Price history is matched on PO number and line, because `pph_po_co_job_id` is only set on change orders |
+| `Penta_Job_Cost_Lines` | `Penta_Projects.Job_Cost_Stacked_1A` | Budget (EST) and actual (JC) lines: everything on the PM Dashboard, tracker actuals, cost drill-through. ~568M rows, so every query filters `Job_Id`. Replaces `Penta_Business.Project_Labor`, which can't be queried over SQL. |
+| `Penta_Job` | `Penta.JOB` | Job list and header. Contract status comes from `Penta_Business.Job` (it isn't on `Penta.JOB`). |
+| `Penta_Employee`, `Penta_Vendor`, `Penta_Cost_Type`, `Penta_Job_Cost_Code` | `Penta.EMPLOYEE`, `Penta.VENDOR`, `Penta.COST_TYPE`, `Penta_Projects.PM_Cost_Code` | Names and descriptions (PM and Executive names, vendors, cost types, cost codes) |
+| `Penta_AR_Invoice_Lines` | `Penta.AR_BH_BASE` | Invoicing (`DR_ACCT_NUM IN (115010,115031,115040)`) |
+| `Penta_PO_Header`, `Penta_PO_Lines` | `PO_MSTR`, `PO_DTL` | PO & SC lines |
+| `Penta_PO_Price_History`, `Penta_SC_Price_History` | `BI40_PO_PRC_HIST`, `BI40_SC_PRC_HIST` | Ordered amounts and change orders (PO history matched on PO number + line) |
+| `Penta_AP_Lines` | `AP_PH_BASE` | Received / invoiced and paid |
+| `Penta_Job_Budget_Weekly` | `Job_Budget_Explode` | Budget line on the Total Project Performance chart (never summed across weeks) |
 
-All SQL is in `src/server/queries.server.ts`.
+View names are in `src/server/catalog.ts`; SQL is in
+`src/server/queries.server.ts` and `src/server/drill.server.ts`.
 
 ### Tracker storage
 
