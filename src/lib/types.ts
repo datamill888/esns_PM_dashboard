@@ -50,6 +50,8 @@ export interface CostCodePerfRow {
 export interface WeeklySpendPoint {
   weekEnding: ISODate;
   spend: number;
+  /** Job budget for that week (Job_Budget_Explode); null when the job has none loaded. */
+  budget: number | null;
 }
 
 /** "Invoicing" — AR invoices for the job. */

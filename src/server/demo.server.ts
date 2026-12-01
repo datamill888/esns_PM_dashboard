@@ -120,7 +120,7 @@ export function demoOverview(jobId: string, asOf: ISODate): Overview {
     weekly,
     byCostType,
     byCostCode,
-    trend: weeks.map((w) => ({ weekEnding: w.weekEnding, spend: w.byType.reduce((s, b) => s + b.amt, 0) })),
+    trend: weeks.map((w) => ({ weekEnding: w.weekEnding, spend: w.byType.reduce((s, b) => s + b.amt, 0), budget: byCostType.reduce((s, x) => s + x.budget, 0) })),
     daysElapsed: header?.jobDate ? Math.max(1, daysBetween(header.jobDate, asOf)) : 1,
     periodWeek: cur,
     lastPeriodWeek: prev,

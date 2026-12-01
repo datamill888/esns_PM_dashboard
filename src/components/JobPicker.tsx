@@ -21,7 +21,7 @@ export function JobPicker({ jobs, value, onChange }: { jobs: JobOption[]; value:
     <>
       <input
         list="job-options"
-        className="h-8 w-[min(380px,80vw)] rounded border border-white/20 bg-white px-2 text-[13px] font-medium text-ink"
+        className="h-9 w-[min(420px,85vw)] rounded-md border border-white/20 bg-white px-3 text-[13px] font-medium text-ink normal-case tracking-normal"
         placeholder="— Choose a Job — (type job # or name)"
         value={text}
         onChange={(e) => pick(e.target.value)}

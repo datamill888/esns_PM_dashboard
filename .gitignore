@@ -35,3 +35,6 @@ dist/
 # Agent runtime
 .claude
 .resources
+
+# incorta-business-schema skill backups
+.incorta-backups/

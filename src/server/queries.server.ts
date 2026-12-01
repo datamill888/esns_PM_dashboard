@@ -199,9 +199,20 @@ export async function weeklyTrend(req: Request, jobId: string, asOf: ISODate): P
       ORDER BY week_ending`,
     [jobId, sundayOnOrBefore(asOf), MIN_DATE],
   );
+  // Budget line, as on the original "Total Project Performance" chart: the job's budget
+  // repeated for every week ending (Job_Budget_Explode). Never summed across weeks.
+  const budget = await sqlQuery<{ week_ending: unknown; budget: unknown }>(
+    req,
+    `SELECT weekending AS week_ending, MAX(budget)::float8 AS budget
+       FROM "Penta_Projects"."Job_Budget_Explode"
+      WHERE jobid = $1 AND weekending <= $2::date AND weekending >= $3::date
+      GROUP BY weekending`,
+    [jobId, sundayOnOrBefore(asOf), MIN_DATE],
+  ).catch(() => []);
+  const budgetByWeek = new Map(budget.flatMap((b) => (d(b.week_ending) ? [[d(b.week_ending)!, n(b.budget)] as const] : [])));
   return rows.flatMap((r) => {
     const wk = d(r.week_ending);
-    return wk ? [{ weekEnding: wk, spend: Math.round(n(r.amt) * 100) / 100 }] : [];
+    return wk ? [{ weekEnding: wk, spend: Math.round(n(r.amt) * 100) / 100, budget: budgetByWeek.get(wk) ?? null }] : [];
   });
 }
 

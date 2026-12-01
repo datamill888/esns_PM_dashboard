@@ -1,26 +1,41 @@
-/* ESNS PM Dashboard tokens and component styles (app-owned). */
+/*
+ * ESNS PM Dashboard — EnergySolutions Nuclear Services brand layer (app-owned).
+ * Brand colours are sampled from the EnergySolutions logo:
+ *   blue  #006C9C   green #36AE48   black wordmark
+ * Layout echoes the original Incorta PM dashboard: framed blocks on a steel-blue
+ * canvas, centred titles, white-on-blue table headers.
+ */
 @theme {
-  --color-navy: #1b3358;
-  --color-navy-2: #24426f;
-  --color-ink: #1f2a37;
-  --color-sub: #6b7686;
-  --color-line: #e3e8ef;
+  /* brand */
+  --color-brand: #006c9c;
+  --color-brand-deep: #004b70;
+  --color-brand-green: #36ae48;
+  --color-brand-tint: #e6f1f7;
+  --color-navy: #0b3a5b;
+  --color-navy-2: #0f4c74;
+  --color-thead: #0f5a87;
+
+  /* neutrals */
+  --color-ink: #14212e;
+  --color-sub: #5d6b7a;
+  --color-line: #d7e1ea;
   --color-panel: #ffffff;
-  --color-canvas: #f5f7fa;
+  --color-canvas: #e7eef5;
   --color-gold: #f2b705;
 
-  /* series colors: Baseline / Forecast / Earned value / Actual */
-  --color-bl: #1d78c1;
-  --color-bl-soft: #eaf4fc;
+  /* series: Baseline / Forecast / Earned value / Actual */
+  --color-bl: #006c9c;
+  --color-bl-soft: #e6f1f7;
   --color-fc: #c77700;
-  --color-fc-soft: #fff7e3;
-  --color-ev: #0f8a5f;
-  --color-ev-soft: #e8f7f0;
-  --color-ac: #6d4bd1;
+  --color-fc-soft: #fff6e1;
+  --color-ev: #2a9a3c;
+  --color-ev-soft: #e9f6eb;
+  --color-ac: #5b4fc7;
 
-  --color-good: #0f8a5f;
+  --color-good: #2a9a3c;
   --color-bad: #c2362b;
 
+  --shadow-card: 0 1px 2px rgb(11 58 91 / 0.06), 0 4px 16px -8px rgb(11 58 91 / 0.18);
 }
 
 html,
@@ -28,13 +43,41 @@ body {
   background: var(--color-canvas);
   color: var(--color-ink);
   font-size: 14px;
+  -webkit-font-smoothing: antialiased;
 }
 
 .num {
   font-variant-numeric: tabular-nums;
 }
 
-/* compact data tables */
+/* the blue→green swoosh line from the logo, used as an accent */
+.brand-stripe {
+  background: linear-gradient(90deg, var(--color-brand) 0%, var(--color-brand) 55%, var(--color-brand-green) 100%);
+}
+
+/* centred block titles, like the original's underlined captions */
+.block-title {
+  position: relative;
+  display: inline-block;
+  padding-bottom: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--color-navy);
+}
+.block-title::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 44px;
+  height: 3px;
+  border-radius: 2px;
+  transform: translateX(-50%);
+  background: linear-gradient(90deg, var(--color-brand), var(--color-brand-green));
+}
+
+/* data tables: white-on-blue headers (as in the original dashboard) */
 .dtable {
   width: 100%;
   border-collapse: separate;
@@ -43,32 +86,50 @@ body {
 .dtable th {
   position: sticky;
   top: 0;
-  background: #f8fafc;
-  color: var(--color-sub);
-  font-size: 11px;
+  z-index: 1;
+  background: var(--color-thead);
+  color: #fff;
+  font-size: 11.5px;
   font-weight: 600;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  text-align: left;
+  letter-spacing: 0.02em;
+  text-align: center;
   padding: 8px 10px;
-  border-bottom: 1px solid var(--color-line);
+  border-right: 1px solid rgb(255 255 255 / 0.12);
   white-space: nowrap;
+}
+.dtable th:last-child {
+  border-right: 0;
+}
+.dtable th button {
+  color: inherit;
 }
 .dtable td {
-  padding: 7px 10px;
-  border-bottom: 1px solid #eef1f5;
+  padding: 6px 10px;
+  border-bottom: 1px solid #e8eef4;
   white-space: nowrap;
 }
+.dtable tbody tr:nth-child(even) td {
+  background: #f7fafc;
+}
 .dtable tbody tr:hover td {
-  background: #f8fafc;
+  background: var(--color-brand-tint);
 }
 .dtable .r {
   text-align: right;
 }
-.dtable tfoot td {
+.dtable .c {
+  text-align: center;
+}
+.dtable tr.group td {
+  background: #eef4f9 !important;
   font-weight: 600;
-  background: #f8fafc;
-  border-top: 1px solid var(--color-line);
+  color: var(--color-navy);
+}
+.dtable tfoot td {
+  font-weight: 700;
+  background: #e3edf5;
+  color: var(--color-navy);
+  border-top: 2px solid var(--color-thead);
 }
 
 /* tracker grid inputs */
@@ -78,7 +139,7 @@ body {
   padding: 6px 8px;
   text-align: right;
   background: #fbfcfe;
-  border: 1px solid #edf0f4;
+  border: 1px solid #e6ecf2;
   border-radius: 4px;
   font-variant-numeric: tabular-nums;
 }
@@ -87,13 +148,49 @@ body {
 }
 .cell-input:focus {
   outline: none;
-  border-color: var(--color-bl);
+  border-color: var(--color-brand);
   background: #fff;
-  box-shadow: 0 0 0 3px rgb(29 120 193 / 0.15);
+  box-shadow: 0 0 0 3px rgb(0 108 156 / 0.16);
 }
 .cell-input[data-state="saving"] {
   background: #fffbea;
 }
 .cell-input[data-state="error"] {
   border-color: var(--color-bad);
+}
+
+/* subtle entrance for blocks */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.rise {
+  animation: rise 0.35s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rise {
+    animation: none;
+  }
+}
+
+/* skeleton shimmer while Incorta answers */
+@keyframes shimmer {
+  0% {
+    background-position: -400px 0;
+  }
+  100% {
+    background-position: 400px 0;
+  }
+}
+.skeleton {
+  background: linear-gradient(90deg, #eef3f8 0%, #f8fbfd 50%, #eef3f8 100%);
+  background-size: 800px 100%;
+  animation: shimmer 1.4s linear infinite;
+  border-radius: 6px;
 }
